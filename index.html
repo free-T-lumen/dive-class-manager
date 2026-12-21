@@ -75,6 +75,8 @@ b.over{color:#c0392b}
 #sheet .req{columns:2;font-size:10pt;margin:0;padding:0;list-style:none}
 #sheet .req li{margin:3px 0;break-inside:avoid}
 #sheet .bx{display:inline-block;width:11px;height:11px;border:1px solid #000;margin-right:6px;font-style:normal;font-size:9px;line-height:11px;text-align:center;vertical-align:-1px}
+#sheet .sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:28px}
+#sheet .sign div{border-top:1px solid #000;padding-top:4px;font-size:9.5pt;height:40px}
 #sheet .foot{margin-top:18px;font-size:9pt;color:#555;display:flex;justify-content:space-between}
 </style>
 <link rel="manifest" href="manifest.json">
@@ -83,7 +85,7 @@ b.over{color:#c0392b}
 <meta name="theme-color" content="#0b7a9e">
 </head>
 <body>
-<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.4</small></header>
+<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.4.1</small></header>
 <nav id="nav"></nav>
 <main id="app"></main>
 <div id="sheet"></div>
@@ -306,6 +308,18 @@ function studentDetail(s) {
 // 학생에게 보내는 문서라 연락처·결제 정보는 넣지 않는다
 // 성취표를 뽑을 수 있는 레벨: 지금 레벨까지 중 체크 기록이 있거나 지금 레벨인 것
 const sheetLevels = s => { const L = db.settings.levels.filter(l => l !== STAFF), i = L.indexOf(s.level); return L.filter((l, j) => (j <= i || i < 0) && (l === s.level || Object.keys((s.checks || {})[l] || {}).length)); };
+// 레벨 성취표: 요건별 달성일과 서명란만 있는 별도 양식 (강습 기록 표는 넣지 않는다)
+function achHTML(s, lv) {
+  const items = db.settings.reqs[lv] || [], ck = (s.checks || {})[lv] || {}, n = items.filter(i => ck[i]).length;
+  const md = +db.settings.maxDepth?.[lv];
+  return `<h1>${esc(lv)} 성취표</h1>
+  <div class="sub">${esc(s.name)} · ${esc(s.org || '')} ${esc(lv)}${lv !== s.level ? ' (현재 ' + esc(s.level) + ')' : ''} · 발행일 ${today()} · 담당 강사 ${esc(instr())}</div>
+  <div class="kv"><div><span>달성</span><b>${n} / ${items.length}</b></div><div><span>과정 최대 수심</span><b>${md ? md + 'm' : '-'}</b></div><div><span>상태</span><b>${items.length && n === items.length ? '완료' : '진행 중'}</b></div><div><span>교육 단체</span><b>${esc(s.org || '-')}</b></div></div>
+  ${items.length ? `<table><thead><tr><th style="width:6%">#</th><th>요건</th><th style="width:18%">달성일</th><th style="width:12%">확인</th></tr></thead><tbody>
+    ${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it)}</td><td>${ck[it] ? esc(ck[it]) : ''}</td><td style="text-align:center">${ck[it] ? '✓' : ''}</td></tr>`).join('')}</tbody></table>` : '<p>이 레벨의 요건 항목이 없습니다.</p>'}
+  <div class="sign"><div>학생 서명</div><div>강사 서명 (${esc(instr())})</div></div>
+  <div class="foot"><span>요건 기준: 설정의 레벨 요건 (AIDA 과정 기준)</span><span>${esc(instr())} 강사</span></div>`;
+}
 function sheetHTML(s, lv = s.level) {
   const ss = db.sessions.filter(x => x.studentId === s.id).sort((a, b) => a.date.localeCompare(b.date));
   const best = k => Math.max(0, ...ss.map(x => Number(x[k]) || 0));
@@ -455,7 +469,7 @@ const actions = {
   copyAlert: el => { const a = window._alerts[+el.dataset.i]; copyText(fill(db.settings.tpl[a.kind], a.v)); },
   printSheet: el => {
     const s = stu(el.dataset.sid), title = document.title, lv = el.dataset.lv || s.level;
-    document.getElementById('sheet').innerHTML = sheetHTML(s, lv);
+    document.getElementById('sheet').innerHTML = el.dataset.lv ? achHTML(s, lv) : sheetHTML(s);
     document.title = el.dataset.lv ? `${s.name}_${today()}_${lv}_성취표` : `${s.name}_${today()}_강습기록`; // PDF 기본 파일 이름
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); document.title = title; window.removeEventListener('afterprint', done); };
