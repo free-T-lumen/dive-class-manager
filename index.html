@@ -83,7 +83,7 @@ b.over{color:#c0392b}
 <meta name="theme-color" content="#0b7a9e">
 </head>
 <body>
-<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.3.1</small></header>
+<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.4</small></header>
 <nav id="nav"></nav>
 <main id="app"></main>
 <div id="sheet"></div>
@@ -295,6 +295,7 @@ function studentDetail(s) {
     <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="${scUrl('FreeT Sign', `${s.name}_${today()}${s.level === '레벨4' ? '_AIDA4' : ''}`)}">서약서 받기</a><a class="btn sec" href="${scUrl('FreeT Open', s.name)}">서약서 열기</a></div>
     <div style="margin-top:6px">${FORMS.map(([k, t]) => `<div class="row" style="padding:4px 0"><span>${t} ${s.forms[k] ? `<span class="tag">받음 ${esc(s.forms[k])}</span>` : '<span class="tag bad">미수령</span>'}</span><button class="btn sec sm" data-act="toggleForm" data-sid="${s.id}" data-k="${k}">${s.forms[k] ? '받음 취소' : '받음 표시'}</button></div>`).join('')}</div>
     <p class="mute">※ 받았는지만 체크합니다. 건강·의료 내용은 앱에 적지 말고 서명된 원본을 따로 보관하세요.</p></div>
+  ${sheetLevels(s).length ? `<div class="card"><h2>레벨별 성취표 (PDF)</h2><div style="display:flex;gap:8px;flex-wrap:wrap">${sheetLevels(s).map(l => `<button class="btn sec sm" data-act="printSheet" data-sid="${s.id}" data-lv="${esc(l)}">${esc(l)} 성취표</button>`).join('')}</div><p class="mute">지금 레벨과, 체크 기록이 있는 지난 레벨만 나와요.</p></div>` : ''}
   ${reqCard(s)}
   <div class="card"><div class="bar"><h2 style="margin:0">수강권</h2><button class="btn sm" data-act="addPkg" data-sid="${s.id}">+ 수강권</button></div>
     ${pk.length ? pk.map(p => `<div class="row"><div><b>${esc(p.course)}</b><div class="mute">${p.date} · ${pkgUsed(p)}/${p.total}회 사용 · ${won(pkgPaid(p))} / ${won(p.price)}</div>${p.payments.length ? `<div class="mute">입금: ${p.payments.map(x => `${esc(x.date)} ${won(x.amt)}`).join(', ')}</div>` : ''}</div><span style="white-space:nowrap">${pkgBalance(p) ? `<span class="tag bad">미입금 ${won(pkgBalance(p))}</span>` : '<span class="tag">완납</span>'} <button class="btn sec sm" data-act="editPkg" data-id="${p.id}">수정</button></span></div>`).join('') : '<div class="empty">수강권 없음</div>'}</div>
@@ -303,16 +304,18 @@ function studentDetail(s) {
 }
 
 // 학생에게 보내는 문서라 연락처·결제 정보는 넣지 않는다
-function sheetHTML(s) {
+// 성취표를 뽑을 수 있는 레벨: 지금 레벨까지 중 체크 기록이 있거나 지금 레벨인 것
+const sheetLevels = s => { const L = db.settings.levels.filter(l => l !== STAFF), i = L.indexOf(s.level); return L.filter((l, j) => (j <= i || i < 0) && (l === s.level || Object.keys((s.checks || {})[l] || {}).length)); };
+function sheetHTML(s, lv = s.level) {
   const ss = db.sessions.filter(x => x.studentId === s.id).sort((a, b) => a.date.localeCompare(b.date));
   const best = k => Math.max(0, ...ss.map(x => Number(x[k]) || 0));
-  const items = s.level === STAFF ? [] : (db.settings.reqs[s.level] || []);
-  const ck = (s.checks || {})[s.level] || {};
-  return `<h1>강습 기록지</h1>
-  <div class="sub">${esc(s.name)} · ${esc(s.org || '')} ${esc(s.level)} · 발행일 ${today()} · 담당 강사 ${esc(instr())}</div>
-  <div class="kv"><div><span>최고 수심</span><b>${best('depth') || '-'}${best('depth') ? 'm' : ''}</b></div><div><span>최대 허용 수심</span><b>${maxD(s) ? maxD(s) + 'm' : '-'}</b></div>
+  const items = lv === STAFF ? [] : (db.settings.reqs[lv] || []);
+  const ck = (s.checks || {})[lv] || {};
+  return `<h1>${lv === s.level ? '강습 기록지' : esc(lv) + ' 성취표'}</h1>
+  <div class="sub">${esc(s.name)} · ${esc(s.org || '')} ${esc(lv)}${lv !== s.level ? ' (현재 ' + esc(s.level) + ')' : ''} · 발행일 ${today()} · 담당 강사 ${esc(instr())}</div>
+  <div class="kv"><div><span>최고 수심</span><b>${best('depth') || '-'}${best('depth') ? 'm' : ''}</b></div><div><span>최대 허용 수심</span><b>${+db.settings.maxDepth?.[lv] ? db.settings.maxDepth[lv] + 'm' : '-'}</b></div>
     <div><span>스태틱 최고</span><b>${fmtSec(best('stat')) || '-'}</b></div><div><span>다이나믹 최고</span><b>${best('dyn') ? best('dyn') + 'm' : '-'}</b></div></div>
-  ${items.length ? `<h2>${esc(s.level)} 요건 ${items.filter(i => ck[i]).length}/${items.length}</h2><ul class="req">${items.map(i => `<li><i class="bx">${ck[i] ? '✓' : ''}</i>${esc(i)}${ck[i] ? ` <small>(${esc(ck[i])})</small>` : ''}</li>`).join('')}</ul>` : ''}
+  ${items.length ? `<h2>${esc(lv)} 요건 ${items.filter(i => ck[i]).length}/${items.length}</h2><ul class="req">${items.map(i => `<li><i class="bx">${ck[i] ? '✓' : ''}</i>${esc(i)}${ck[i] ? ` <small>(${esc(ck[i])})</small>` : ''}</li>`).join('')}</ul>` : ''}
   <h2>강습 기록 (${ss.length}회)</h2>
   ${ss.length ? `<table><thead><tr><th style="width:17%">날짜</th><th style="width:11%">수심</th><th style="width:11%">스태틱</th><th style="width:12%">다이나믹</th><th>피드백</th></tr></thead><tbody>
     ${ss.map(x => `<tr><td>${esc(x.date)}</td><td>${x.depth ? esc(x.depth) + 'm' : ''}</td><td>${fmtSec(+x.stat)}</td><td>${x.dyn ? esc(x.dyn) + 'm' : ''}</td><td>${esc(x.notes)}</td></tr>`).join('')}</tbody></table>` : '<p>기록 없음</p>'}
@@ -451,9 +454,9 @@ const actions = {
     db.sessions = db.sessions.filter(s => s.classId !== c.id); c.done = false; save(); render(); },
   copyAlert: el => { const a = window._alerts[+el.dataset.i]; copyText(fill(db.settings.tpl[a.kind], a.v)); },
   printSheet: el => {
-    const s = stu(el.dataset.sid), title = document.title;
-    document.getElementById('sheet').innerHTML = sheetHTML(s);
-    document.title = `${s.name}_${today()}_강습기록`; // PDF 기본 파일 이름
+    const s = stu(el.dataset.sid), title = document.title, lv = el.dataset.lv || s.level;
+    document.getElementById('sheet').innerHTML = sheetHTML(s, lv);
+    document.title = el.dataset.lv ? `${s.name}_${today()}_${lv}_성취표` : `${s.name}_${today()}_강습기록`; // PDF 기본 파일 이름
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); document.title = title; window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);

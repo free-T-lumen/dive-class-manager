@@ -1,6 +1,6 @@
 // 오프라인용: 처음 온라인에서 한 번 열면 파일을 저장해 두고, 이후엔 인터넷 없이 연다.
 // 앱을 업데이트할 때는 VERSION 숫자만 올리면 새 파일로 바뀐다.
-const VERSION = 'dcm-v0.3.1';
+const VERSION = 'dcm-v0.4';
 const FILES = ['./', './index.html', './manifest.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k))))); self.clients.claim(); });
