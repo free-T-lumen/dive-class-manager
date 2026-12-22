@@ -85,7 +85,7 @@ b.over{color:var(--bad)}
 <meta name="theme-color" content="#07131c">
 </head>
 <body>
-<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.4.2</small></header>
+<header><h1>🤿 다이브 클래스 매니저 <small id="who"></small></h1><small>프로토타입 v0.4.3</small></header>
 <nav id="nav"></nav>
 <main id="app"></main>
 <div id="sheet"></div>
@@ -159,6 +159,20 @@ migrate(db);
 const save = () => localStorage.setItem(KEY, JSON.stringify(db));
 const parseSec = v => { v = String(v ?? '').trim(); if (!v) return ''; if (v.includes(':')) { const [m, x] = v.split(':'); return (+m || 0) * 60 + (+x || 0); } return +v || ''; };
 const fmtSec = n => n ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : '';
+const realDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v)) && new Date(v).toISOString().slice(0, 10) === v;
+const parsePay = line => { const m = line.match(/^(\S+)\s+([\d,]+)\s*원?$/); const amt = m && +m[2].replace(/,/g, ''); return m && realDate(m[1]) && amt > 0 ? { date: m[1], amt } : null; };
+// 불러올 백업의 모양을 먼저 검사한다. 통과 못 하면 지금 데이터를 건드리지 않는다
+function badBackup(j) {
+  const id = v => /^[\w-]{1,64}$/.test(v), day = v => v == null || v === '' || realDate(v), num = v => v == null || v === '' || Number.isFinite(+v);
+  if (!j || !Array.isArray(j.students) || !Array.isArray(j.packages)) return '학생·수강권 목록이 없어요';
+  for (const k of ['sessions', 'classes']) if (j[k] != null && !Array.isArray(j[k])) return '기록 목록이 깨졌어요';
+  if (!j.students.every(s => s && id(s.id) && typeof s.name === 'string' && day(s.created))) return '학생 정보가 깨졌어요';
+  if (!j.packages.every(p => p && id(p.id) && id(p.studentId) && realDate(p.date) && num(p.total) && num(p.price) && (p.payments == null || Array.isArray(p.payments) && p.payments.every(x => x && day(x.date) && num(x.amt))))) return '수강권 정보가 깨졌어요';
+  if (!(j.sessions || []).every(s => s && id(s.id) && id(s.studentId) && realDate(s.date) && num(s.depth) && num(s.stat) && num(s.dyn))) return '강습 기록이 깨졌어요';
+  if (!(j.classes || []).every(c => c && id(c.id) && day(c.date) && Array.isArray(c.studentIds) && c.studentIds.every(id))) return '수업 정보가 깨졌어요';
+  if (!day(j.lastBackup) || !Object.values(j.settings?.maxDepth || {}).every(num)) return '설정이 깨졌어요';
+  return '';
+}
 const fill = (t, v) => t.replace(/\{(\S+?)\}/g, (m, k) => v[k] ?? m);
 const FORMS = [['medical', '의료진술서'], ['waiver', '면책 동의서']];
 const formsOk = st => FORMS.every(([k]) => st.forms?.[k]);
@@ -213,13 +227,16 @@ function openForm(title, fields, onSubmit, extra) {
   const d = document.getElementById('dlg');
   f.onsubmit = e => { e.preventDefault(); const fd = new FormData(f); const o = Object.fromEntries(fd);
     fields.filter(x => x.type === 'checks').forEach(x => { o[x.name] = fd.getAll(x.name); });
-    onSubmit(o); save(); d.close(); render(); };
+    if (onSubmit(o) === false) return; // 입력이 잘못되면 창을 닫지 않고 고치게 둔다
+    save(); d.close(); render(); };
   f.querySelector('#cancel').onclick = () => d.close();
   d.showModal();
 }
 
 // ---------- 화면 ----------
-let tab = 'dash', selected = null, selClass = null;
+let tab = 'dash', selected = null, selClass = null, askBackup = false;
+const PREV = KEY + '.beforeImport';
+const backupAsk = () => askBackup ? `<div class="alert"><span>백업 파일이 저장됐나요? 파일 앱(다운로드)에서 확인해 주세요.</span><span style="white-space:nowrap"><button class="btn sm" data-act="backupDone">저장됐어요</button> <button class="btn sm sec" data-act="backupNo">아니요</button></span></div>` : '';
 const tabs = [['dash', '대시보드'], ['classes', '수업·출석'], ['students', '학생'], ['log', '강습 기록'], ['pay', '결제·횟수'], ['set', '설정']];
 const cls = id => db.classes.find(c => c.id === id);
 const classLine = c => `${c.date}${c.time ? ' ' + c.time : ''}${c.place ? ' · ' + c.place : ''}`;
@@ -245,7 +262,7 @@ function dash() {
     <div class="stat"><span>이번 달 강습</span><b>${monthSessions}회</b></div>
     <div class="stat"><span>이번 달 입금</span><b>${won(monthIncome)}</b></div>
     <div class="stat"><span>미입금 합계</span><b>${won(unpaid)}</b></div></div>
-  ${db.students.length && (!db.lastBackup || daysAgo(db.lastBackup) >= 7) ? `<div class="alert"><span>${db.lastBackup ? `마지막 백업 ${daysAgo(db.lastBackup)}일 전` : '아직 백업한 적이 없어요'}. 데이터는 이 브라우저에만 있어요.</span><button class="btn sm" data-act="export">지금 백업</button></div>` : ''}
+  ${backupAsk()}${!askBackup && db.students.length && (!db.lastBackup || daysAgo(db.lastBackup) >= 7) ? `<div class="alert"><span>${db.lastBackup ? `마지막 백업 ${daysAgo(db.lastBackup)}일 전` : '아직 백업한 적이 없어요'}. 데이터는 이 브라우저에만 있어요.</span><button class="btn sm" data-act="export">지금 백업</button></div>` : ''}
   ${todays.length ? `<div class="card"><h2>오늘 수업 (${todays.length})</h2>${todays.map(c => `<div class="row"><div><b>${esc(c.title)}</b><div class="mute">${esc(classLine(c))} · ${c.studentIds.length}명</div></div>${c.done ? '<span class="tag">출석 완료</span>' : `<button class="btn sm" data-act="openClass" data-id="${c.id}">출석 체크</button>`}</div>`).join('')}</div>` : ''}
   <div class="card"><h2>오늘 할 일 (${al.length})</h2>
     ${al.length ? al.map((a, i) => `<div class="alert"><span>${esc(a.text)}</span><span style="white-space:nowrap"><button class="btn sm sec" data-act="copyAlert" data-i="${i}">문구 복사</button> <button class="btn sm sec" data-open="${a.sid}">보기</button></span></div>`).join('') : '<div class="empty">알림이 없습니다 👍</div>'}
@@ -371,7 +388,7 @@ function settingsView() {
   <div class="card"><h2>안내 문구</h2><p class="mute">{학생} {강사} {과정} {잔여} {일} {금액} {날짜} {시간} {장소} {수업} 자리에 값이 들어갑니다.</p>
     <button class="btn sec" data-act="editTpl">문구 수정</button></div>
   <div class="card"><h2>백업</h2><p class="mute">데이터는 이 기기 브라우저에만 저장됩니다. 마지막 백업: ${db.lastBackup || '없음'}. 7일이 지나면 대시보드에 알려드려요.</p>
-    <button class="btn sec" data-act="export">JSON 내보내기</button> <button class="btn sec" data-act="import">JSON 불러오기</button>
+    ${backupAsk()}<button class="btn sec" data-act="export">JSON 내보내기</button> <button class="btn sec" data-act="import">JSON 불러오기</button>${localStorage.getItem(PREV) ? ' <button class="btn sec" data-act="undoImport">불러오기 전으로 되돌리기</button>' : ''}
     <input type="file" id="file" accept=".json" style="display:none"></div>
   <div class="note">프로토타입 안내: 현재는 로컬 저장 단일 강사용입니다. 데이터 구조는 강사 단위로 분리되어 있어 다중 강사(서버) 전환이 가능하도록 설계했습니다.</div>`;
 }
@@ -437,8 +454,10 @@ const actions = {
     { name: 'price', label: '금액(원)', type: 'number', value: p.price, min: 0, required: true },
     { name: 'date', label: '등록일', type: 'date', value: p.date, required: true },
     { name: 'payments', label: '입금 내역 (한 줄에 하나: 날짜 금액)', type: 'textarea', value: p.payments.map(x => `${x.date} ${x.amt}`).join('\n') }],
-    o => { Object.assign(p, { course: o.course, total: +o.total, price: +o.price, date: o.date });
-      p.payments = o.payments.split('\n').map(l => l.trim().split(/\s+/)).filter(a => /^\d{4}-\d{2}-\d{2}$/.test(a[0]) && +String(a[1]).replace(/,/g, '') > 0).map(a => ({ date: a[0], amt: +String(a[1]).replace(/,/g, '') })); },
+    o => { const lines = o.payments.split('\n').map(l => l.trim()).filter(Boolean), pays = lines.map(parsePay), bad = lines.filter((l, i) => !pays[i]);
+      if (bad.length) { alert(`입금 내역을 읽지 못한 줄이 있어 저장하지 않았어요.\n\n${bad.join('\n')}\n\n"2026-12-22 50000"처럼 날짜와 금액을 적어주세요.`); return false; }
+      Object.assign(p, { course: o.course, total: +o.total, price: +o.price, date: o.date });
+      p.payments = pays; },
     `<button type="button" class="btn del" id="delPkg">수강권 삭제</button>`);
     document.getElementById('delPkg').onclick = () => { if (!confirm(`「${p.course}」 수강권을 삭제할까요? 강습 기록은 남고 수강권 연결만 풀립니다.`)) return;
       db.sessions.forEach(x => { if (x.packageId === p.id) x.packageId = null; }); db.packages = db.packages.filter(x => x !== p);
@@ -452,14 +471,15 @@ const actions = {
   backClass: () => { selClass = null; render(); },
   saveAttend: el => {
     const c = cls(el.dataset.id);
-    // 다시 저장해도 중복되지 않게 이 수업의 기존 기록을 지우고 새로 만든다
+    // 다시 저장해도 중복되지 않게 하되, 기존 기록은 처음 차감한 수강권을 그대로 둔다
+    const old = Object.fromEntries(db.sessions.filter(s => s.classId === c.id).map(s => [s.studentId, s]));
     db.sessions = db.sessions.filter(s => s.classId !== c.id);
     let n = 0;
     document.querySelectorAll('.att').forEach(row => {
       if (!row.querySelector('.here').checked) return;
       const sid = row.dataset.sid, g = k => row.querySelector(`[name=${k}]`).value;
-      const a = activePkg(sid);
-      db.sessions.push({ id: uid(), studentId: sid, classId: c.id, packageId: a ? a.id : null, date: c.date, depth: g('depth'), stat: parseSec(g('stat')), dyn: g('dyn'), notes: g('notes') || c.title });
+      const o = old[sid], a = o ? null : activePkg(sid);
+      db.sessions.push({ id: o ? o.id : uid(), studentId: sid, classId: c.id, packageId: o ? o.packageId : a ? a.id : null, date: c.date, depth: g('depth'), stat: parseSec(g('stat')), dyn: g('dyn'), notes: g('notes') || c.title });
       n++;
     });
     c.done = true; save(); render(); toast(`출석 ${n}명 저장했어요`);
@@ -500,7 +520,12 @@ const actions = {
     { name: 'levels', label: '레벨 (쉼표로 구분)', value: db.settings.levels.join(', ') }],
     o => { db.instructor.name = o.name; db.settings.rebookDays = +o.rebookDays; db.settings.lowRemaining = +o.lowRemaining;
       db.settings.orgs = sp(o.orgs); db.settings.levels = sp(o.levels); }),
-  export: () => { db.lastBackup = today(); save(); render(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' })); a.download = `dive-manager-backup-${today()}.json`; a.click(); },
+  export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' })); a.download = `dive-manager-backup-${today()}.json`; a.click(); askBackup = true; render(); },
+  // 저장을 취소했을 수도 있어, 파일을 확인했다고 누를 때만 백업한 날로 남긴다
+  backupDone: () => { askBackup = false; db.lastBackup = today(); save(); render(); toast('백업한 날을 기록했어요'); },
+  backupNo: () => { askBackup = false; render(); },
+  undoImport: () => { const prev = localStorage.getItem(PREV); if (!prev || !confirm('지금 데이터를 버리고 백업을 불러오기 전 데이터로 되돌릴까요?')) return;
+    db = migrate(JSON.parse(prev)); save(); localStorage.removeItem(PREV); selected = selClass = null; render(); toast('불러오기 전으로 되돌렸어요'); },
   import: () => document.getElementById('file').click(),
   demo: () => {
     const old = ymd(new Date(Date.now() - 45 * 864e5));
@@ -536,8 +561,17 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   if (e.target.id !== 'file') return;
   const r = new FileReader();
-  r.onload = () => { try { const j = JSON.parse(r.result); if (!j.students || !j.packages) throw 0; db = migrate(j); save(); render(); toast('백업을 불러왔어요'); } catch { alert('올바른 백업 파일이 아닙니다.'); } };
-  r.readAsText(e.target.files[0]);
+  r.onload = () => {
+    let j, why; try { j = JSON.parse(r.result); why = badBackup(j); } catch { why = '파일을 읽을 수 없어요'; }
+    if (why) return alert(`올바른 백업 파일이 아니에요 (${why}). 지금 데이터는 그대로예요.`);
+    const cnt = d => `학생 ${d.students.length}명 · 수강권 ${d.packages.length}개 · 강습 기록 ${(d.sessions || []).length}개`;
+    if (!confirm(`지금 데이터를 백업 파일로 바꿀까요?\n\n지금: ${cnt(db)}\n파일: ${cnt(j)}\n\n지금 데이터는 따로 보관해서 설정에서 되돌릴 수 있어요.`)) return;
+    const old = db;
+    try { localStorage.setItem(PREV, JSON.stringify(old)); db = migrate(j); selected = selClass = null; render(); save(); render(); toast('백업을 불러왔어요'); }
+    catch { db = old; save(); render(); alert('불러오지 못했어요. 지금 데이터는 그대로예요.'); }
+  };
+  if (e.target.files[0]) r.readAsText(e.target.files[0]);
+  e.target.value = ''; // 같은 파일도 다시 고를 수 있게
 });
 render();
 </script>
